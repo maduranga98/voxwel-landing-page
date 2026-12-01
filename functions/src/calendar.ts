@@ -104,10 +104,9 @@ export function zonedTimeToUtc(
   return new Date(utc);
 }
 
-/** Validates the requested slot and returns its UTC start/end. */
-export function resolveSlot(
+/** Parses the requested slot into UTC start/end without checking lead time or horizon. */
+export function parseSlot(
   booking: Pick<DemoBooking, 'dateISO' | 'timeHHMM' | 'timeZone'>,
-  now: Date = new Date(),
 ): { start: Date; end: Date } {
   if (!DATE_RE.test(booking.dateISO) || !TIME_RE.test(booking.timeHHMM)) {
     throw new InvalidSlotError('Invalid date or time format');
@@ -124,6 +123,16 @@ export function resolveSlot(
   if (Number.isNaN(start.getTime())) {
     throw new InvalidSlotError('Invalid date');
   }
+  return { start, end: new Date(start.getTime() + DEMO_MINUTES * 60_000) };
+}
+
+/** Validates the requested slot (format, lead time, horizon) and returns its UTC start/end. */
+export function resolveSlot(
+  booking: Pick<DemoBooking, 'dateISO' | 'timeHHMM' | 'timeZone'>,
+  now: Date = new Date(),
+): { start: Date; end: Date } {
+  const slot = parseSlot(booking);
+  const { start } = slot;
   const earliest = now.getTime() + MIN_LEAD_MINUTES * 60_000;
   const latest = now.getTime() + MAX_DAYS_AHEAD * 24 * 60 * 60_000;
   if (start.getTime() < earliest) {
@@ -132,7 +141,7 @@ export function resolveSlot(
   if (start.getTime() > latest) {
     throw new InvalidSlotError('Please choose a date within the next 60 days');
   }
-  return { start, end: new Date(start.getTime() + DEMO_MINUTES * 60_000) };
+  return slot;
 }
 
 function buildDescription(b: DemoBooking): string {
@@ -244,4 +253,33 @@ export async function createDemoEvent(
     meetLink,
     startUtc: start,
   };
+}
+
+const toGCalStamp = (d: Date): string =>
+  d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+
+/**
+ * Builds a Google Calendar "create event" link pre-filled with the demo: title, UTC slot,
+ * Meet link and the prospect as guest. Used when the API could not create the event, so the
+ * owner only has to click Save (and Send to invite the guest). Returns '' for an invalid slot.
+ */
+export function buildManualEventUrl(
+  booking: DemoBooking,
+  meetLink: string,
+): string {
+  let slot: { start: Date; end: Date };
+  try {
+    slot = parseSlot(booking);
+  } catch {
+    return '';
+  }
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `VoxWel demo: ${booking.company || booking.name}`,
+    dates: `${toGCalStamp(slot.start)}/${toGCalStamp(slot.end)}`,
+    details: `${meetLink ? `Google Meet: ${meetLink}\n\n` : ''}${buildDescription(booking)}`,
+    location: meetLink,
+    add: booking.email,
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }

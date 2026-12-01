@@ -3,6 +3,7 @@ import { defineSecret } from 'firebase-functions/params';
 import * as nodemailer from 'nodemailer';
 import * as cors from 'cors';
 import {
+  buildManualEventUrl,
   createDemoEvent,
   InvalidSlotError,
   isValidTimeZone,
@@ -36,6 +37,41 @@ const escapeHtml = (value: unknown): string =>
     .replace(/'/g, '&#39;');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Turns a Google API / OAuth error into a short, actionable reason for the owner email. */
+const describeCalendarError = (error: unknown): string => {
+  const err = error as {
+    message?: string;
+    code?: number | string;
+    response?: { status?: number; data?: { error?: unknown; error_description?: string } };
+  };
+  const data = err?.response?.data;
+  const apiError = data?.error as { message?: string } | string | undefined;
+  const detail =
+    data?.error_description ||
+    (typeof apiError === 'string' ? apiError : apiError?.message) ||
+    err?.message ||
+    String(error);
+  const status = err?.response?.status ?? err?.code;
+
+  let hint = '';
+  if (/invalid_grant/i.test(detail)) {
+    hint =
+      'Refresh token expired or revoked. If the OAuth consent screen is in "Testing", tokens expire after 7 days: publish it to Production, then rerun scripts/get-google-refresh-token.mjs and update GOOGLE_REFRESH_TOKEN.';
+  } else if (/invalid_client|unauthorized_client/i.test(detail)) {
+    hint = 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET do not match the client used to get the refresh token.';
+  } else if (/has not been used|is disabled|accessNotConfigured/i.test(detail)) {
+    hint = 'Enable the Google Calendar API in Google Cloud for this project.';
+  } else if (/insufficient/i.test(detail)) {
+    hint = 'Refresh token lacks calendar scopes. Rerun scripts/get-google-refresh-token.mjs.';
+  } else if (/not ?found/i.test(detail) || status === 404) {
+    hint = 'Calendar not found. Check GOOGLE_CALENDAR_ID (or remove it to use the primary calendar).';
+  }
+
+  return [status ? `[${status}]` : '', detail, hint && `Fix: ${hint}`]
+    .filter(Boolean)
+    .join(' ');
+};
 
 export const sendDemoBooking = functions
   .runWith({
@@ -139,14 +175,36 @@ export const sendDemoBooking = functions
               return;
             }
             // Do not lose the lead: log, fall back to the static room, and flag it to the owner.
-            console.error('Calendar event creation failed:', calendarError);
-            calendarNote =
-              'Calendar event was NOT created (see function logs). Add this meeting to your calendar manually.';
+            const reason = describeCalendarError(calendarError);
+            // Log only the summary: the raw Gaxios error includes the refresh token.
+            console.error('Calendar event creation failed:', reason);
+            calendarNote = `Calendar event was NOT created. Add this meeting to your calendar manually. Reason: ${reason}`;
           }
+        } else {
+          calendarNote =
+            'Calendar event was NOT created: the form did not send meetingDateISO/meetingTimeISO (old cached page?). Add this meeting manually.';
         }
 
         const rawMeetLink = (calendarMeetLink || meetLink.value()).trim();
         const resolvedMeetLink = /^https:\/\//.test(rawMeetLink) ? rawMeetLink : '';
+
+        // No event was created: give the owner a pre-filled "create event" link instead.
+        const manualEventUrl =
+          !calendarEventUrl && dateISO && timeHHMM
+            ? buildManualEventUrl(
+                {
+                  name: String(body.name).trim(),
+                  email,
+                  company: String(body.company || '').trim(),
+                  companySize: String(body.companySize || '').trim(),
+                  message: String(body.message || '').trim(),
+                  dateISO,
+                  timeHHMM,
+                  timeZone,
+                },
+                resolvedMeetLink,
+              )
+            : '';
 
         // Email 1: Confirmation to prospect
         await transporter.sendMail({
@@ -245,6 +303,17 @@ export const sendDemoBooking = functions
                 </table>
               </div>
               ${calendarNote ? `<p style="color:#b91c1c;font-weight:600;">⚠️ ${escapeHtml(calendarNote)}</p>` : ''}
+              ${manualEventUrl ? `
+              <div style="margin: 16px 0 24px;">
+                <a href="${escapeHtml(manualEventUrl)}"
+                   style="display: inline-block; background: #0f172a; color: white; text-decoration: none;
+                          padding: 12px 24px; border-radius: 8px; font-weight: 700; font-size: 15px;">
+                  📆 Add to Google Calendar
+                </a>
+                <p style="color:#64748b;font-size:12px;margin-top:8px;">
+                  Opens a pre-filled event (time, Meet link, guest). Click Save, then Send to invite the guest.
+                </p>
+              </div>` : ''}
               <a href="${resolvedMeetLink}" style="color: #1abc9c;">🔗 Meet Link</a>
               ${calendarEventUrl ? `<br/><a href="${escapeHtml(calendarEventUrl)}" style="color: #1abc9c;">📆 Open calendar event</a>` : ''}
             </div>
