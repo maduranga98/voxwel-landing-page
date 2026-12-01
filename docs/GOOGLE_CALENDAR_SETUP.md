@@ -14,9 +14,16 @@ When a visitor books a demo, `sendDemoBooking` (Firebase Function) now:
 
 1. **Enable the API.** Google Cloud console, project `company-voice-ba26f` -> APIs & Services ->
    enable **Google Calendar API**.
-2. **OAuth consent screen.** If `maduranga@voxwel.com` is a Google Workspace account choose
-   **Internal**. Otherwise choose External and **publish it to Production**. Apps left in
-   "Testing" have refresh tokens that expire after 7 days, which would silently break bookings.
+2. **OAuth consent screen.** `voxwel.com` mail is hosted on Spaceship, not Google Workspace,
+   so the calendar must belong to a regular Google account: either a Gmail account, or a free
+   Google account created with `maduranga@voxwel.com` ("Use your existing email" on the Google
+   sign-up page), which gets Calendar and Meet without Workspace.
+   Choose **External** and click **Publish app** (status: In production). Apps left in
+   "Testing" have refresh tokens that expire after 7 days, which silently breaks bookings.
+   No verification is needed for your own account: on the consent page Google shows
+   "Google hasn't verified this app" -> click **Advanced** -> **Go to ... (unsafe)**.
+   "Access blocked: ... has not completed the Google verification process" means the app is
+   still in Testing and the account is not a test user: publish it (or add it under Test users).
 3. **OAuth client.** Credentials -> Create credentials -> OAuth client ID -> **Desktop app**.
    Copy the client ID and secret.
 4. **Get the refresh token** (signed in as the calendar owner):
