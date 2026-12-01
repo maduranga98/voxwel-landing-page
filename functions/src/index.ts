@@ -175,7 +175,8 @@ export const sendDemoBooking = functions
             }
             // Do not lose the lead: log, fall back to the static room, and flag it to the owner.
             const reason = describeCalendarError(calendarError);
-            console.error('Calendar event creation failed:', reason, calendarError);
+            // Log only the summary: the raw Gaxios error includes the refresh token.
+            console.error('Calendar event creation failed:', reason);
             calendarNote = `Calendar event was NOT created. Add this meeting to your calendar manually. Reason: ${reason}`;
           }
         } else {
