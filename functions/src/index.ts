@@ -3,6 +3,7 @@ import { defineSecret } from 'firebase-functions/params';
 import * as nodemailer from 'nodemailer';
 import * as cors from 'cors';
 import {
+  buildManualEventUrl,
   createDemoEvent,
   InvalidSlotError,
   isValidTimeZone,
@@ -187,6 +188,24 @@ export const sendDemoBooking = functions
         const rawMeetLink = (calendarMeetLink || meetLink.value()).trim();
         const resolvedMeetLink = /^https:\/\//.test(rawMeetLink) ? rawMeetLink : '';
 
+        // No event was created: give the owner a pre-filled "create event" link instead.
+        const manualEventUrl =
+          !calendarEventUrl && dateISO && timeHHMM
+            ? buildManualEventUrl(
+                {
+                  name: String(body.name).trim(),
+                  email,
+                  company: String(body.company || '').trim(),
+                  companySize: String(body.companySize || '').trim(),
+                  message: String(body.message || '').trim(),
+                  dateISO,
+                  timeHHMM,
+                  timeZone,
+                },
+                resolvedMeetLink,
+              )
+            : '';
+
         // Email 1: Confirmation to prospect
         await transporter.sendMail({
           from: '"Maduranga from VoxWel" <maduranga@voxwel.com>',
@@ -284,6 +303,17 @@ export const sendDemoBooking = functions
                 </table>
               </div>
               ${calendarNote ? `<p style="color:#b91c1c;font-weight:600;">⚠️ ${escapeHtml(calendarNote)}</p>` : ''}
+              ${manualEventUrl ? `
+              <div style="margin: 16px 0 24px;">
+                <a href="${escapeHtml(manualEventUrl)}"
+                   style="display: inline-block; background: #0f172a; color: white; text-decoration: none;
+                          padding: 12px 24px; border-radius: 8px; font-weight: 700; font-size: 15px;">
+                  📆 Add to Google Calendar
+                </a>
+                <p style="color:#64748b;font-size:12px;margin-top:8px;">
+                  Opens a pre-filled event (time, Meet link, guest). Click Save, then Send to invite the guest.
+                </p>
+              </div>` : ''}
               <a href="${resolvedMeetLink}" style="color: #1abc9c;">🔗 Meet Link</a>
               ${calendarEventUrl ? `<br/><a href="${escapeHtml(calendarEventUrl)}" style="color: #1abc9c;">📆 Open calendar event</a>` : ''}
             </div>
