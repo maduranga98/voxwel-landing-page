@@ -37,6 +37,41 @@ const escapeHtml = (value: unknown): string =>
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Turns a Google API / OAuth error into a short, actionable reason for the owner email. */
+const describeCalendarError = (error: unknown): string => {
+  const err = error as {
+    message?: string;
+    code?: number | string;
+    response?: { status?: number; data?: { error?: unknown; error_description?: string } };
+  };
+  const data = err?.response?.data;
+  const apiError = data?.error as { message?: string } | string | undefined;
+  const detail =
+    data?.error_description ||
+    (typeof apiError === 'string' ? apiError : apiError?.message) ||
+    err?.message ||
+    String(error);
+  const status = err?.response?.status ?? err?.code;
+
+  let hint = '';
+  if (/invalid_grant/i.test(detail)) {
+    hint =
+      'Refresh token expired or revoked. If the OAuth consent screen is in "Testing", tokens expire after 7 days: publish it to Production, then rerun scripts/get-google-refresh-token.mjs and update GOOGLE_REFRESH_TOKEN.';
+  } else if (/invalid_client|unauthorized_client/i.test(detail)) {
+    hint = 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET do not match the client used to get the refresh token.';
+  } else if (/has not been used|is disabled|accessNotConfigured/i.test(detail)) {
+    hint = 'Enable the Google Calendar API in Google Cloud for this project.';
+  } else if (/insufficient/i.test(detail)) {
+    hint = 'Refresh token lacks calendar scopes. Rerun scripts/get-google-refresh-token.mjs.';
+  } else if (/not ?found/i.test(detail) || status === 404) {
+    hint = 'Calendar not found. Check GOOGLE_CALENDAR_ID (or remove it to use the primary calendar).';
+  }
+
+  return [status ? `[${status}]` : '', detail, hint && `Fix: ${hint}`]
+    .filter(Boolean)
+    .join(' ');
+};
+
 export const sendDemoBooking = functions
   .runWith({
     secrets: [
@@ -139,10 +174,13 @@ export const sendDemoBooking = functions
               return;
             }
             // Do not lose the lead: log, fall back to the static room, and flag it to the owner.
-            console.error('Calendar event creation failed:', calendarError);
-            calendarNote =
-              'Calendar event was NOT created (see function logs). Add this meeting to your calendar manually.';
+            const reason = describeCalendarError(calendarError);
+            console.error('Calendar event creation failed:', reason, calendarError);
+            calendarNote = `Calendar event was NOT created. Add this meeting to your calendar manually. Reason: ${reason}`;
           }
+        } else {
+          calendarNote =
+            'Calendar event was NOT created: the form did not send meetingDateISO/meetingTimeISO (old cached page?). Add this meeting manually.';
         }
 
         const rawMeetLink = (calendarMeetLink || meetLink.value()).trim();
